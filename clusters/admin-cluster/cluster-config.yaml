@@ -1,0 +1,79 @@
+apiVersion: v1
+kind: Config
+metadata:
+  name: admin-cluster-config
+  annotations:
+    description: "Admin cluster for management, CI/CD runners, and tooling"
+
+cluster:
+  name: admin-cluster
+  type: management
+  zone: Management
+
+controlPlane:
+  apiServer:
+    extraArgs:
+      - --anonymous-auth=false
+      - --authorization-mode=Node,RBAC
+      - --enable-admission-plugins=NodeRestriction,PodSecurityPolicy,ServiceAccount,ImagePolicyWebhook
+      - --audit-log-path=/var/log/kubernetes/audit.log
+      - --audit-policy-file=/etc/kubernetes/audit-policy.yaml
+      - --encryption-provider-config=/etc/kubernetes/encryption-config.yaml
+      - --tls-min-version=VersionTLS12
+    
+    allowedNetworks:
+      - 10.0.30.0/24  # Management VLAN
+      - 10.0.11.0/24  # Bastion network
+  
+  etcd:
+    extraArgs:
+      - --client-cert-auth=true
+      - --peer-client-cert-auth=true
+    encryption:
+      enabled: true
+      provider: aescbc
+
+nodes:
+  worker:
+    count: 3
+    labels:
+      node.kubernetes.io/role: admin-worker
+      workload: management
+  
+  master:
+    count: 3
+    highAvailability: true
+
+networking:
+  cni: cilium
+  podCIDR: 10.120.0.0/16
+  serviceCIDR: 10.220.0.0/16
+  dnsDomain: admin.cluster.local
+  
+  # Controlled external access for CI/CD
+  egressPolicy: whitelist
+  internetAccess: controlled
+
+security:
+  podSecurityStandard: restricted
+  defaultNetworkPolicy: default-deny
+  serviceAccountTokenAutoMount: false
+  
+  # Image signing enforcement
+  imagePolicyWebhook:
+    enabled: true
+    endpoint: https://cosign-validator.admin.svc:8443/validate
+
+observability:
+  metricsServer: true
+  auditLogging:
+    enabled: true
+    backend: elasticsearch
+    retention: 90d
+
+# CI/CD specific configuration
+cicd:
+  isolatedRunners: true
+  secretManagement: vault
+  imageScanning: trivy
+  sbomGeneration: syft

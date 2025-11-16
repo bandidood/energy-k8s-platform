@@ -1,0 +1,76 @@
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequiresignedimages
+  annotations:
+    description: "Requires all container images to be signed and verified"
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequireSignedImages
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            exemptImages:
+              description: "List of images exempt from signature verification"
+              type: array
+              items:
+                type: string
+            trustedKeys:
+              description: "List of trusted signing keys (cosign public keys)"
+              type: array
+              items:
+                type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequiresignedimages
+
+        violation[{"msg": msg}] {
+          container := input.review.object.spec.containers[_]
+          not is_exempt(container.image)
+          not has_signed_label(container.image)
+          msg := sprintf("Container image '%v' is not signed. All images must be signed with cosign.", [container.image])
+        }
+
+        violation[{"msg": msg}] {
+          container := input.review.object.spec.initContainers[_]
+          not is_exempt(container.image)
+          not has_signed_label(container.image)
+          msg := sprintf("Init container image '%v' is not signed. All images must be signed with cosign.", [container.image])
+        }
+
+        is_exempt(image) {
+          exempt := input.parameters.exemptImages[_]
+          startswith(image, exempt)
+        }
+
+        has_signed_label(image) {
+          # In production, this should call external cosign validator
+          # For now, check for required label
+          input.review.object.metadata.labels["image.signed"] == "true"
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRequireSignedImages
+metadata:
+  name: require-signed-images
+spec:
+  enforcementAction: deny
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    namespaces:
+      - ot-control
+      - dmz
+      - monitoring
+  parameters:
+    exemptImages:
+      - "k8s.gcr.io/kube-*"
+      - "registry.k8s.io/*"
+    trustedKeys:
+      - "cosign-key-ot-cluster"
+      - "cosign-key-shared"

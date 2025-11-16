@@ -1,0 +1,183 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cilium-config
+  namespace: kube-system
+data:
+  # Enable eBPF for performance and security
+  enable-bpf-masquerade: "true"
+  enable-bpf-clock-probe: "true"
+  enable-bpf-tproxy: "true"
+  
+  # Network policy enforcement
+  enable-policy: "default"
+  policy-enforcement-mode: "default"
+  
+  # Enable Hubble for observability
+  enable-hubble: "true"
+  hubble-listen-address: ":4244"
+  hubble-metrics-server: ":9091"
+  hubble-metrics:
+    - dns
+    - drop
+    - tcp
+    - flow
+    - icmp
+    - http
+  
+  # Enable IPsec for encryption
+  enable-ipsec: "true"
+  ipsec-key-file: /etc/ipsec/keys
+  
+  # Identity allocation mode
+  identity-allocation-mode: "crd"
+  
+  # Enable service mesh features
+  enable-envoy-config: "true"
+  
+  # Datapath mode
+  datapath-mode: "veth"
+  tunnel: "vxlan"
+  
+  # IPAM configuration
+  ipam: "kubernetes"
+  
+  # Enable host firewall
+  enable-host-firewall: "true"
+  
+  # Enable bandwidth manager
+  enable-bandwidth-manager: "true"
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: ot-control-policy
+  namespace: ot-control
+spec:
+  endpointSelector:
+    matchLabels:
+      app: plc-adapter
+  
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: dmz
+        app: protocol-gateway
+    toPorts:
+    - ports:
+      - port: "8443"
+        protocol: TCP
+      rules:
+        http:
+        - method: "POST"
+          path: "/api/v1/control"
+  
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: ot-control
+        app: scada-controller
+    toPorts:
+    - ports:
+      - port: "8443"
+        protocol: TCP
+  
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - port: "53"
+        protocol: UDP
+      rules:
+        dns:
+        - matchPattern: "*.ot-control.svc.cluster.local"
+        - matchPattern: "*.management.svc.cluster.local"
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: deny-cross-namespace
+spec:
+  endpointSelector: {}
+  
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: "{{.Namespace}}"
+  
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: "{{.Namespace}}"
+  
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - port: "53"
+        protocol: UDP
+---
+# L7 policy for HTTP filtering
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gateway-l7-policy
+  namespace: dmz
+spec:
+  endpointSelector:
+    matchLabels:
+      app: protocol-gateway
+  
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: ot-control
+        app: plc-adapter
+    toPorts:
+    - ports:
+      - port: "8443"
+        protocol: TCP
+      rules:
+        http:
+        - method: "POST"
+          path: "/api/v1/control"
+          headers:
+          - "Content-Type: application/json"
+---
+# Hubble observability configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hubble-config
+  namespace: kube-system
+data:
+  config.yaml: |
+    server:
+      address: ":4244"
+      tls:
+        enabled: true
+        cert-file: /var/lib/hubble/tls/server.crt
+        key-file: /var/lib/hubble/tls/server.key
+        client-ca-files:
+        - /var/lib/hubble/tls/ca.crt
+    
+    metrics:
+      enabled:
+      - dns
+      - drop
+      - tcp
+      - flow
+      - http:exemplars=true;labelsContext=source_ip,destination_ip
+      
+      address: ":9091"
+    
+    export:
+      # Export to SIEM
+      static:
+        targets:
+        - siem.management.svc:4317
+        format: otlp

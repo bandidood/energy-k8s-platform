@@ -1,0 +1,222 @@
+name: OT Secure Build Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  REGISTRY: registry.internal
+  COSIGN_EXPERIMENTAL: 0
+
+jobs:
+  security-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+      
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-results.sarif'
+      
+      - name: Run Semgrep SAST
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: >-
+            p/security-audit
+            p/secrets
+            p/owasp-top-ten
+
+  build-and-sign:
+    needs: security-scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+      
+      - name: Generate image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/opcua-gateway
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha,prefix={{branch}}-
+      
+      - name: Build and push image
+        id: build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+      
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+      
+      - name: Sign container image
+        env:
+          COSIGN_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          cosign sign --key env://COSIGN_KEY \
+            --annotations "build.url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --annotations "build.sha=${{ github.sha }}" \
+            --annotations "build.ref=${{ github.ref }}" \
+            ${{ steps.meta.outputs.tags }}
+      
+      - name: Generate SBOM with Syft
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ steps.meta.outputs.tags }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+      
+      - name: Attach SBOM to image
+        run: |
+          cosign attach sbom --sbom sbom.spdx.json ${{ steps.meta.outputs.tags }}
+      
+      - name: Upload SBOM to registry
+        run: |
+          curl -X POST \
+            -H "Authorization: Bearer ${{ secrets.REGISTRY_PASSWORD }}" \
+            -F "file=@sbom.spdx.json" \
+            "${{ env.REGISTRY }}/api/sbom/${{ steps.meta.outputs.tags }}"
+      
+      - name: Generate SLSA provenance
+        uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v1.9.0
+        with:
+          image: ${{ steps.meta.outputs.tags }}
+          digest: ${{ steps.build.outputs.digest }}
+
+  vulnerability-scan:
+    needs: build-and-sign
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run Trivy on built image
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ needs.build-and-sign.outputs.image }}
+          format: 'json'
+          output: 'trivy-image-results.json'
+          severity: 'CRITICAL,HIGH'
+          exit-code: 1
+      
+      - name: Check for CVEs
+        run: |
+          if [ -f trivy-image-results.json ]; then
+            CRITICAL=$(jq '.Results[].Vulnerabilities | select(. != null) | map(select(.Severity == "CRITICAL")) | length' trivy-image-results.json)
+            HIGH=$(jq '.Results[].Vulnerabilities | select(. != null) | map(select(.Severity == "HIGH")) | length' trivy-image-results.json)
+            if [ "$CRITICAL" -gt 0 ] || [ "$HIGH" -gt 5 ]; then
+              echo "Too many vulnerabilities found: $CRITICAL critical, $HIGH high"
+              exit 1
+            fi
+          fi
+
+  deploy-to-staging:
+    needs: vulnerability-scan
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout manifests
+        uses: actions/checkout@v4
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v3
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.STAGING_KUBECONFIG }}
+      
+      - name: Verify image signature
+        run: |
+          cosign verify --key ${{ secrets.COSIGN_PUBLIC_KEY }} \
+            ${{ needs.build-and-sign.outputs.image }}
+      
+      - name: Deploy to staging
+        run: |
+          kubectl apply -f gateway/opcua/gateway-deployment.yaml
+          kubectl set image deployment/opcua-modbus-gateway \
+            opcua-gateway=${{ needs.build-and-sign.outputs.image }} \
+            -n dmz
+      
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/opcua-modbus-gateway -n dmz --timeout=5m
+
+  deploy-to-production:
+    needs: vulnerability-scan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout manifests
+        uses: actions/checkout@v4
+      
+      - name: Manual approval gate
+        uses: trstringer/manual-approval@v1
+        with:
+          approvers: ot-admins,security-team
+          minimum-approvals: 2
+      
+      - name: Configure kubectl
+        uses: azure/k8s-set-context@v3
+        with:
+          method: kubeconfig
+          kubeconfig: ${{ secrets.PRODUCTION_KUBECONFIG }}
+      
+      - name: Verify image signature
+        run: |
+          cosign verify --key ${{ secrets.COSIGN_PUBLIC_KEY }} \
+            ${{ needs.build-and-sign.outputs.image }}
+      
+      - name: Blue-Green deployment
+        run: |
+          # Deploy to green environment
+          kubectl apply -f gateway/opcua/gateway-deployment-green.yaml
+          kubectl set image deployment/opcua-modbus-gateway-green \
+            opcua-gateway=${{ needs.build-and-sign.outputs.image }} \
+            -n dmz
+          
+          # Wait and test
+          kubectl rollout status deployment/opcua-modbus-gateway-green -n dmz
+          
+          # Switch traffic
+          kubectl patch service protocol-gateway -n dmz \
+            -p '{"spec":{"selector":{"version":"green"}}}'

@@ -1,0 +1,86 @@
+# Warp configuration
+Warp.md
+.claude/
+
+# Kubernetes secrets and sensitive data
+*.key
+*.crt
+*.pem
+*-key.yaml
+*secret*.yaml
+kubeconfig*
+.kube/
+
+# Vault
+vault-*.snap
+.vault-token
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+
+# Environment files
+.env
+.env.local
+*.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+audit-*.log
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Build artifacts
+dist/
+build/
+target/
+
+# Helm
+charts/*.tgz
+
+# SBOM and scan results
+sbom*.json
+trivy-*.sarif
+scan-results/
+
+# Backup files
+*.bak
+*.backup
+backup/
+
+# Node modules (if any Node.js tooling)
+node_modules/
+
+# Python (if any Python tooling)
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Docker
+.dockerignore
+
+# Test results
+test-results/
+coverage/
+
+# CI/CD artifacts
+.github/workflows/artifacts/

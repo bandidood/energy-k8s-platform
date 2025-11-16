@@ -1,0 +1,123 @@
+apiVersion: v1
+kind: Config
+metadata:
+  name: ot-cluster-config
+  annotations:
+    description: "Air-gapped OT cluster for real-time control workloads"
+
+# Cluster specification
+cluster:
+  name: ot-cluster
+  type: air-gapped
+  latency: deterministic
+  zone: OT
+
+# Control plane hardening
+controlPlane:
+  apiServer:
+    # API Server hardening
+    extraArgs:
+      - --anonymous-auth=false
+      - --authorization-mode=Node,RBAC
+      - --enable-admission-plugins=NodeRestriction,PodSecurityPolicy,ServiceAccount,DenyEscalatingExec,AlwaysPullImages,EventRateLimit
+      - --audit-log-path=/var/log/kubernetes/audit.log
+      - --audit-log-maxage=30
+      - --audit-log-maxbackup=10
+      - --audit-log-maxsize=100
+      - --audit-policy-file=/etc/kubernetes/audit-policy.yaml
+      - --enable-bootstrap-token-auth=false
+      - --encryption-provider-config=/etc/kubernetes/encryption-config.yaml
+      - --tls-cipher-suites=TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+      - --tls-min-version=VersionTLS13
+      
+    # API server IP whitelist (internal only)
+    allowedNetworks:
+      - 10.0.10.0/24  # OT management VLAN
+      - 10.0.11.0/24  # Bastion network
+  
+  etcd:
+    # etcd encryption and backup
+    extraArgs:
+      - --client-cert-auth=true
+      - --peer-client-cert-auth=true
+      - --auto-tls=false
+      - --peer-auto-tls=false
+    encryption:
+      enabled: true
+      provider: aescbc
+    backup:
+      enabled: true
+      schedule: "0 */6 * * *"
+      retention: 7d
+  
+  controllerManager:
+    extraArgs:
+      - --use-service-account-credentials=true
+      - --feature-gates=RotateKubeletServerCertificate=true
+  
+  scheduler:
+    extraArgs:
+      - --feature-gates=PodPriority=true
+
+# Node configuration
+nodes:
+  worker:
+    count: 5
+    labels:
+      node.kubernetes.io/role: ot-worker
+      workload: control-system
+    taints:
+      - key: ot-critical
+        value: "true"
+        effect: NoSchedule
+    
+  master:
+    count: 3
+    highAvailability: true
+
+# Network configuration
+networking:
+  cni: cilium
+  podCIDR: 10.100.0.0/16
+  serviceCIDR: 10.200.0.0/16
+  dnsDomain: ot.cluster.local
+  
+  # No external connectivity
+  egressPolicy: deny-all
+  internetAccess: false
+
+# Security policies
+security:
+  podSecurityStandard: restricted
+  defaultNetworkPolicy: deny-all
+  serviceAccountTokenAutoMount: false
+  
+  # Kubelet hardening
+  kubelet:
+    authentication:
+      anonymous:
+        enabled: false
+      webhook:
+        enabled: true
+    authorization:
+      mode: Webhook
+    readOnlyPort: 0
+    protectKernelDefaults: true
+    tlsCipherSuites:
+      - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+      - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+
+# Monitoring and observability
+observability:
+  metricsServer: true
+  auditLogging:
+    enabled: true
+    backend: elasticsearch
+    retention: 90d
+  
+# High availability and disaster recovery
+ha:
+  podDisruptionBudgets: enforced
+  nodeAffinity: strict
+  backupSchedule: "0 2 * * *"
+  drSite: secondary-datacenter

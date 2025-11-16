@@ -1,0 +1,92 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-service-mesh-mtls
+  namespace: ot-control
+  annotations:
+    description: "Allow mTLS communication between microservices via service mesh"
+spec:
+  podSelector:
+    matchLabels:
+      mesh: enabled
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  # Allow Istio/Linkerd sidecar proxy traffic
+  - from:
+    - podSelector:
+        matchLabels:
+          mesh: enabled
+    ports:
+    - protocol: TCP
+      port: 15001  # Envoy proxy inbound
+    - protocol: TCP
+      port: 15006  # Envoy proxy outbound
+  egress:
+  # Allow egress to other mesh services
+  - to:
+    - podSelector:
+        matchLabels:
+          mesh: enabled
+    ports:
+    - protocol: TCP
+      port: 15001
+    - protocol: TCP
+      port: 15006
+  # Allow communication with Istio control plane
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          istio.io/rev: default
+      podSelector:
+        matchLabels:
+          app: istiod
+    ports:
+    - protocol: TCP
+      port: 15012  # XDS and CA
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dmz-namespace-isolation
+  namespace: dmz
+  annotations:
+    description: "Isolate DMZ namespace - only allow specific OT communication"
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  # Only accept traffic from external PLC/RTU networks
+  - from:
+    - ipBlock:
+        cidr: 10.0.5.0/24  # PLC network
+    ports:
+    - protocol: TCP
+      port: 4840  # OPC-UA
+    - protocol: TCP
+      port: 502   # Modbus
+  egress:
+  # Only allow egress to OT control namespace
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          name: ot-control
+    ports:
+    - protocol: TCP
+      port: 4840
+    - protocol: TCP
+      port: 502
+  # Allow DNS
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: UDP
+      port: 53

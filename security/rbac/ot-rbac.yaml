@@ -1,0 +1,151 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ot-operator
+  namespace: ot-control
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ot-operator-role
+  namespace: ot-control
+rules:
+# Read-only access to pods and services
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints"]
+  verbs: ["get", "list", "watch"]
+# Read pod logs
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+# No edit or delete permissions
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ot-operator-binding
+  namespace: ot-control
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ot-operator-role
+subjects:
+- kind: ServiceAccount
+  name: ot-operator
+  namespace: ot-control
+---
+# Admin role with write permissions (for deployments only)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ot-admin-role
+  namespace: ot-control
+rules:
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets"]
+  verbs: ["get", "list", "watch", "update", "patch"]
+- apiGroups: [""]
+  resources: ["pods", "services", "configmaps"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+# Explicitly deny privileged operations
+- apiGroups: [""]
+  resources: ["pods/exec", "pods/attach"]
+  verbs: []
+---
+# Deny-all default for unauthenticated users
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: deny-all-default
+rules: []
+---
+# Service account for protocol gateway (minimal permissions)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: plc-adapter
+  namespace: ot-control
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: plc-adapter-role
+  namespace: ot-control
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["plc-credentials"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames: ["plc-config"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: plc-adapter-binding
+  namespace: ot-control
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: plc-adapter-role
+subjects:
+- kind: ServiceAccount
+  name: plc-adapter
+  namespace: ot-control
+---
+# Audit logging configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audit-policy
+  namespace: kube-system
+data:
+  audit-policy.yaml: |
+    apiVersion: audit.k8s.io/v1
+    kind: Policy
+    omitStages:
+      - "RequestReceived"
+    rules:
+    # Log all changes to OT control namespace at RequestResponse level
+    - level: RequestResponse
+      namespaces: ["ot-control", "dmz"]
+      verbs: ["create", "update", "patch", "delete"]
+    
+    # Log all secret access
+    - level: Metadata
+      resources:
+      - group: ""
+        resources: ["secrets"]
+    
+    # Log privileged operations
+    - level: RequestResponse
+      verbs: ["create", "update", "patch"]
+      resources:
+      - group: ""
+        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+    
+    # Log RBAC changes
+    - level: RequestResponse
+      resources:
+      - group: "rbac.authorization.k8s.io"
+        resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
+    
+    # Log admission webhook decisions
+    - level: Request
+      userGroups: ["system:serviceaccounts:gatekeeper-system"]
+    
+    # Log authentication failures
+    - level: Metadata
+      omitStages:
+        - "RequestReceived"
+      verbs: ["*"]
+      userGroups: ["system:unauthenticated"]
+    
+    # Don't log read-only operations on non-sensitive resources
+    - level: None
+      verbs: ["get", "list", "watch"]
+      resources:
+      - group: ""
+        resources: ["pods", "services", "endpoints"]

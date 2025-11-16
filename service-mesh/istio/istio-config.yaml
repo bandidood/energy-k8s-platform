@@ -1,0 +1,138 @@
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+metadata:
+  name: ot-control-mesh
+  namespace: istio-system
+spec:
+  profile: default
+  
+  meshConfig:
+    # Enable mTLS everywhere
+    enableAutoMtls: true
+    
+    # Strict mTLS policy
+    defaultConfig:
+      proxyMetadata:
+        ISTIO_META_TLS_MODE: "STRICT"
+    
+    # Access logging to SIEM
+    accessLogFile: "/dev/stdout"
+    accessLogEncoding: JSON
+    accessLogFormat: |
+      {"timestamp":"%START_TIME%","source":"%DOWNSTREAM_REMOTE_ADDRESS%","destination":"%UPSTREAM_HOST%","method":"%REQ(:METHOD)%","path":"%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%","response_code":"%RESPONSE_CODE%","duration":"%DURATION%"}
+    
+    # Trust domain for certificate validation
+    trustDomain: "ot.cluster.local"
+    
+    # Certificate rotation
+    caCertificates:
+      - pem: |
+          # OT cluster CA certificate
+  
+  components:
+    pilot:
+      k8s:
+        resources:
+          requests:
+            cpu: 500m
+            memory: 2048Mi
+        hpaSpec:
+          minReplicas: 3
+          maxReplicas: 5
+    
+    ingressGateways:
+      - name: istio-ingressgateway
+        enabled: false  # No external ingress for OT cluster
+    
+    egressGateways:
+      - name: istio-egressgateway
+        enabled: true
+        k8s:
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+  
+  values:
+    global:
+      proxy:
+        # Sidecar resources
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        
+        # Security hardening
+        privileged: false
+        readOnlyRootFilesystem: true
+      
+      # Control plane security
+      controlPlaneSecurityEnabled: true
+      mtls:
+        enabled: true
+      
+      # Disable telemetry v2 for performance
+      useMCP: false
+---
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default-strict-mtls
+  namespace: ot-control
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-all-default
+  namespace: ot-control
+spec:
+  {}
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-plc-adapter-to-scada
+  namespace: ot-control
+spec:
+  selector:
+    matchLabels:
+      app: scada-controller
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/ot-control/sa/plc-adapter"]
+    to:
+    - operation:
+        methods: ["POST", "GET"]
+        paths: ["/api/v1/control/*"]
+    when:
+    - key: request.auth.claims[iss]
+      values: ["https://kubernetes.default.svc.cluster.local"]
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: mtls-everywhere
+  namespace: ot-control
+spec:
+  host: "*.ot-control.svc.cluster.local"
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        maxConnections: 100
+      http:
+        http1MaxPendingRequests: 50
+        http2MaxRequests: 100
+    outlierDetection:
+      consecutiveErrors: 5
+      interval: 30s
+      baseEjectionTime: 30s

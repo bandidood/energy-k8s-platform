@@ -1,0 +1,231 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dmz
+  labels:
+    role: dmz
+    istio-injection: enabled
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: protocol-gateway
+  namespace: dmz
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opcua-modbus-gateway
+  namespace: dmz
+  labels:
+    app: protocol-gateway
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: protocol-gateway
+  template:
+    metadata:
+      labels:
+        app: protocol-gateway
+        mesh: enabled
+      annotations:
+        sbom.format: "spdx"
+        sbom.url: "https://registry.internal/sbom/opcua-gateway:v1.2.0"
+        image.signed: "true"
+    spec:
+      serviceAccountName: protocol-gateway
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: protocol-gateway
+            topologyKey: kubernetes.io/hostname
+      
+      containers:
+      - name: opcua-gateway
+        image: registry.internal/opcua-gateway:v1.2.0
+        imagePullPolicy: Always
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          capabilities:
+            drop: ["ALL"]
+        
+        ports:
+        - name: opcua
+          containerPort: 4840
+          protocol: TCP
+        - name: modbus
+          containerPort: 502
+          protocol: TCP
+        - name: metrics
+          containerPort: 9090
+          protocol: TCP
+        
+        env:
+        - name: LOG_LEVEL
+          value: "INFO"
+        - name: OPCUA_ENDPOINT
+          value: "opc.tcp://0.0.0.0:4840"
+        - name: MODBUS_PORT
+          value: "502"
+        - name: UPSTREAM_SERVICE
+          value: "plc-adapter.ot-control.svc.cluster.local:8443"
+        - name: TLS_ENABLED
+          value: "true"
+        
+        # Credentials from Vault
+        envFrom:
+        - secretRef:
+            name: gateway-credentials
+        
+        volumeMounts:
+        - name: tls-certs
+          mountPath: /etc/gateway/tls
+          readOnly: true
+        - name: config
+          mountPath: /etc/gateway/config
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+        
+        resources:
+          requests:
+            cpu: 500m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+        
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 9090
+            scheme: HTTPS
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 9090
+            scheme: HTTPS
+          initialDelaySeconds: 10
+          periodSeconds: 5
+      
+      volumes:
+      - name: tls-certs
+        secret:
+          secretName: gateway-tls
+      - name: config
+        configMap:
+          name: gateway-config
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: protocol-gateway
+  namespace: dmz
+  labels:
+    app: protocol-gateway
+spec:
+  type: ClusterIP
+  selector:
+    app: protocol-gateway
+  ports:
+  - name: opcua
+    port: 4840
+    targetPort: 4840
+    protocol: TCP
+  - name: modbus
+    port: 502
+    targetPort: 502
+    protocol: TCP
+  - name: metrics
+    port: 9090
+    targetPort: 9090
+    protocol: TCP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-config
+  namespace: dmz
+data:
+  gateway.yaml: |
+    # OPC-UA Configuration
+    opcua:
+      serverName: "OT Gateway"
+      applicationUri: "urn:ot:gateway"
+      securityPolicies:
+        - Basic256Sha256
+        - Aes128_Sha256_RsaOaep
+      
+      # Connection filtering
+      allowedClients:
+        - 10.0.5.0/24  # PLC network
+      
+      # Rate limiting
+      maxConnectionsPerClient: 10
+      requestRateLimit: 100  # requests per second
+    
+    # Modbus Configuration
+    modbus:
+      mode: tcp
+      port: 502
+      timeout: 5s
+      
+      # Device whitelist
+      allowedDevices:
+        - address: 10.0.5.10
+          unitId: 1
+        - address: 10.0.5.11
+          unitId: 1
+      
+      # Protocol filtering
+      allowedFunctionCodes:
+        - 1   # Read Coils
+        - 2   # Read Discrete Inputs
+        - 3   # Read Holding Registers
+        - 4   # Read Input Registers
+        # Write operations disabled by default
+    
+    # Security
+    security:
+      tlsEnabled: true
+      mtlsRequired: true
+      certificatePath: /etc/gateway/tls/tls.crt
+      keyPath: /etc/gateway/tls/tls.key
+      caPath: /etc/gateway/tls/ca.crt
+    
+    # Logging and audit
+    logging:
+      level: info
+      format: json
+      auditLog: true
+      siem:
+        enabled: true
+        endpoint: siem.management.svc:514
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: protocol-gateway-pdb
+  namespace: dmz
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: protocol-gateway

@@ -1,0 +1,118 @@
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequiresbom
+  annotations:
+    description: "Requires all container images to have SBOM metadata"
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequireSBOM
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            exemptImages:
+              type: array
+              items:
+                type: string
+            sbomFormat:
+              type: string
+              description: "Required SBOM format (spdx, cyclonedx)"
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequiresbom
+
+        violation[{"msg": msg}] {
+          container := input.review.object.spec.containers[_]
+          not is_exempt(container.image)
+          not has_sbom_annotation(input.review.object)
+          msg := sprintf("Container image '%v' missing SBOM annotation. Required: 'sbom.format' and 'sbom.url'", [container.image])
+        }
+
+        is_exempt(image) {
+          exempt := input.parameters.exemptImages[_]
+          startswith(image, exempt)
+        }
+
+        has_sbom_annotation(obj) {
+          obj.metadata.annotations["sbom.format"]
+          obj.metadata.annotations["sbom.url"]
+          valid_format := {"spdx", "cyclonedx"}
+          valid_format[obj.metadata.annotations["sbom.format"]]
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRequireSBOM
+metadata:
+  name: require-sbom
+spec:
+  enforcementAction: deny
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    namespaces:
+      - ot-control
+      - dmz
+  parameters:
+    exemptImages:
+      - "k8s.gcr.io/*"
+      - "registry.k8s.io/*"
+    sbomFormat: "spdx"
+---
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sblockprivileged
+  annotations:
+    description: "Block privileged containers in production namespaces"
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sBlockPrivileged
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sblockprivileged
+
+        violation[{"msg": msg}] {
+          container := input_containers[_]
+          container.securityContext.privileged
+          msg := sprintf("Privileged container '%v' is not allowed in this namespace", [container.name])
+        }
+
+        violation[{"msg": msg}] {
+          input.review.object.spec.hostNetwork
+          msg := "Host network access is not allowed"
+        }
+
+        violation[{"msg": msg}] {
+          input.review.object.spec.hostPID
+          msg := "Host PID namespace access is not allowed"
+        }
+
+        input_containers[c] {
+          c := input.review.object.spec.containers[_]
+        }
+
+        input_containers[c] {
+          c := input.review.object.spec.initContainers[_]
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sBlockPrivileged
+metadata:
+  name: block-privileged-containers
+spec:
+  enforcementAction: deny
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    namespaces:
+      - ot-control
+      - it-services
