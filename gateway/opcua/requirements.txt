@@ -1,0 +1,41 @@
+# OPC-UA/Modbus Gateway Dependencies
+# Production-grade industrial protocol gateway
+
+# OPC-UA Protocol Support
+opcua==0.98.13
+asyncua==1.0.6
+
+# Modbus Protocol Support
+pymodbus==3.5.4
+
+# Web Framework & API
+fastapi==0.109.2
+uvicorn[standard]==0.27.1
+pydantic==2.6.1
+pydantic-settings==2.1.0
+
+# Monitoring & Metrics
+prometheus-client==0.19.0
+
+# Security
+cryptography==42.0.2
+python-jose[cryptography]==3.3.0
+
+# Rate Limiting
+limits==3.8.0
+slowapi==0.1.9
+
+# Logging
+structlog==24.1.0
+python-json-logger==2.0.7
+
+# Validation & Configuration
+PyYAML==6.0.1
+python-dotenv==1.0.1
+
+# Health Checks
+httpx==0.26.0
+
+# Utilities
+tenacity==8.2.3
+typing-extensions==4.9.0

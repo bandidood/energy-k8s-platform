@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ot-gateway.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ot-gateway.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+  {{- range $name, $config := .Values.service.ports }}
+  - port: {{ $config.port }}
+    targetPort: {{ $config.targetPort }}
+    protocol: {{ $config.protocol }}
+    name: {{ $config.name }}
+  {{- end }}
+  selector:
+    {{- include "ot-gateway.selectorLabels" . | nindent 4 }}
