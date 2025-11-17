@@ -161,7 +161,28 @@ This platform provides a secure, scalable Kubernetes infrastructure for operatio
 
 ## 🚀 Quick Start
 
-### 1. Clone Repository
+### Local Development (Testing)
+
+Test the platform locally with **kind** (Kubernetes in Docker):
+
+```bash
+git clone https://github.com/bandidood/energy-k8s-platform.git
+cd energy-k8s-platform
+
+# One-command setup (requires Docker, kubectl, kind, helm)
+./local-dev/setup-local-env.sh
+
+# Access Grafana dashboard
+./local-dev/start-dashboard.sh
+# Open http://localhost:3000 (admin/admin)
+```
+
+**Setup time**: ~5 minutes  
+**See**: `local-dev/README.md` for full documentation
+
+### Production Deployment
+
+#### 1. Clone Repository
 
 ```bash
 git clone https://github.com/bandidood/energy-k8s-platform.git

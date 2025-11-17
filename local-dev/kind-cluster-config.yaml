@@ -1,0 +1,50 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: energy-ot-local
+
+# Simulate 3-cluster architecture with labels
+nodes:
+  # OT Cluster nodes (simulated)
+  - role: control-plane
+    labels:
+      cluster: ot
+      zone: ot-control
+    kubeadmConfigPatches:
+    - |
+      kind: InitConfiguration
+      nodeRegistration:
+        kubeletExtraArgs:
+          node-labels: "cluster=ot,zone=ot-control"
+  
+  - role: worker
+    labels:
+      cluster: ot
+      zone: ot-control
+      workload: control-system
+    kubeadmConfigPatches:
+    - |
+      kind: JoinConfiguration
+      nodeRegistration:
+        kubeletExtraArgs:
+          node-labels: "cluster=ot,zone=ot-control,workload=control-system"
+  
+  - role: worker
+    labels:
+      cluster: ot
+      zone: ot-control
+      workload: control-system
+    kubeadmConfigPatches:
+    - |
+      kind: JoinConfiguration
+      nodeRegistration:
+        kubeletExtraArgs:
+          node-labels: "cluster=ot,zone=ot-control,workload=control-system"
+
+# Port mappings for local access
+networking:
+  podSubnet: "10.100.0.0/16"
+  serviceSubnet: "10.200.0.0/16"
+
+# Feature gates for testing
+featureGates:
+  NetworkPolicyStatus: true

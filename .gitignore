@@ -1,86 +1,53 @@
 # Warp configuration
-Warp.md
+
+#assistant
+warp.md
 .claude/
+claude.md
 
-# Kubernetes secrets and sensitive data
+# Reports and logs
+*.log
+supply-chain-report-*.json
+security-kpi-report-*.json
+observability-report-*.html
+vuln-reports/
+incident-forensics-*/
+
+# Temporary files
+*.tmp
+*.bak
+*~
+
+# Secrets (never commit)
 *.key
-*.crt
 *.pem
-*-key.yaml
-*secret*.yaml
-kubeconfig*
-.kube/
+*-credentials.yaml
+vault-token
 
-# Vault
-vault-*.snap
-.vault-token
-
-# Terraform
-*.tfstate
-*.tfstate.*
-.terraform/
-.terraform.lock.hcl
-
-# Environment files
-.env
-.env.local
-*.env
+# OS files
+.DS_Store
+Thumbs.db
 
 # IDE
 .vscode/
 .idea/
 *.swp
 *.swo
-*~
 
-# OS
-.DS_Store
-Thumbs.db
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+.terraform.lock.hcl
 
-# Logs
-*.log
-logs/
-audit-*.log
-
-# Temporary files
-tmp/
-temp/
-*.tmp
-
-# Build artifacts
-dist/
-build/
-target/
-
-# Helm
-charts/*.tgz
-
-# SBOM and scan results
-sbom*.json
-trivy-*.sarif
-scan-results/
-
-# Backup files
-*.bak
-*.backup
-backup/
-
-# Node modules (if any Node.js tooling)
+# Node modules (if any)
 node_modules/
 
-# Python (if any Python tooling)
+# Python
 __pycache__/
-*.py[cod]
-*$py.class
-.venv/
-venv/
+*.pyc
+.pytest_cache/
 
-# Docker
-.dockerignore
-
-# Test results
-test-results/
-coverage/
-
-# CI/CD artifacts
-.github/workflows/artifacts/
+# Kubernetes
+kubeconfig*
+*.kubeconfig
