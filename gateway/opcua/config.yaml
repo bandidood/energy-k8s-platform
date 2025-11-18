@@ -1,0 +1,128 @@
+# OPC-UA/Modbus Gateway Configuration
+# Security-hardened configuration for OT environments
+
+server:
+  host: "0.0.0.0"
+  opcua_port: 4840
+  modbus_port: 502
+  api_port: 8080
+
+  # Security settings
+  tls_enabled: true
+  tls_cert_path: "/etc/certs/tls.crt"
+  tls_key_path: "/etc/certs/tls.key"
+
+  # Operation mode
+  read_only: true  # Disable write operations for safety
+
+security:
+  # IP Filtering
+  allowed_ips:
+    - "10.0.0.0/8"      # OT cluster internal network
+    - "192.168.0.0/16"  # Private networks
+
+  # Device Whitelisting (by client certificate CN or IP)
+  allowed_devices:
+    - "plc-controller-01.ot.svc.cluster.local"
+    - "scada-server-01.ot.svc.cluster.local"
+    - "historian-01.it.svc.cluster.local"
+
+  # Rate Limiting
+  rate_limit:
+    requests_per_minute: 100
+    burst: 20
+
+  # Session limits
+  max_concurrent_sessions: 50
+  session_timeout_seconds: 300
+
+opcua:
+  # Server identity
+  server_name: "Energy OT Gateway"
+  namespace_uri: "urn:energy:k8s:opcua:gateway"
+
+  # Security policies
+  security_policies:
+    - "Basic256Sha256"
+    - "Aes128Sha256RsaOaep"
+
+  # Authentication
+  require_authentication: true
+  certificate_validation: "strict"
+
+  # Nodes to expose
+  nodes:
+    - id: "Temperature"
+      type: "Double"
+      writable: false
+      initial_value: 25.0
+
+    - id: "Pressure"
+      type: "Double"
+      writable: false
+      initial_value: 101.3
+
+    - id: "FlowRate"
+      type: "Double"
+      writable: false
+      initial_value: 150.5
+
+    - id: "EmergencyStop"
+      type: "Boolean"
+      writable: false  # Even in non-read-only mode, emergency stop is read-only from gateway
+      initial_value: false
+
+modbus:
+  # Slave configuration
+  slave_id: 1
+
+  # Registers to expose
+  holding_registers:
+    # Address: Value mapping
+    0: 2500   # Temperature (scaled * 100)
+    1: 10130  # Pressure (scaled * 100)
+    2: 15050  # Flow rate (scaled * 100)
+    3: 0      # Emergency stop status
+
+  coil_registers:
+    0: false  # Emergency stop coil
+
+  # Safety limits
+  max_register_read: 10
+  max_coil_read: 10
+  max_register_write: 0   # Disabled in read-only mode
+  max_coil_write: 0       # Disabled in read-only mode
+
+monitoring:
+  # Prometheus metrics
+  metrics_enabled: true
+  metrics_port: 9090
+  metrics_path: "/metrics"
+
+  # Health checks
+  health_check_enabled: true
+  health_check_path: "/health"
+  liveness_path: "/healthz"
+  readiness_path: "/ready"
+
+logging:
+  level: "INFO"
+  format: "json"
+
+  # Audit logging for compliance
+  audit_enabled: true
+  audit_log_path: "/var/log/gateway/audit.log"
+
+  # Log all protocol interactions
+  log_opcua_calls: true
+  log_modbus_calls: true
+  log_security_events: true
+
+# Backend integration (for real PLC/SCADA connection)
+backend:
+  type: "simulator"  # Options: simulator, real_plc, scada_api
+
+  # For real PLC connections
+  # plc_host: "192.168.1.100"
+  # plc_port: 502
+  # plc_protocol: "modbus-tcp"

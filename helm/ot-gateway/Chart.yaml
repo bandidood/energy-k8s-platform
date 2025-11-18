@@ -1,0 +1,20 @@
+apiVersion: v2
+name: ot-gateway
+description: OPC-UA/Modbus Protocol Gateway for Energy Sector OT Systems
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - ot
+  - opcua
+  - modbus
+  - industrial
+  - scada
+  - energy
+home: https://github.com/bandidood/energy-k8s-platform
+sources:
+  - https://github.com/bandidood/energy-k8s-platform
+maintainers:
+  - name: Energy Platform Team
+    email: platform@energy.local
+icon: https://raw.githubusercontent.com/cncf/artwork/master/projects/kubernetes/icon/color/kubernetes-icon-color.png
