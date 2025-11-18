@@ -389,7 +389,7 @@ This project is licensed under the MIT License - see [LICENSE](LICENSE) file.
 - **Documentation**: [docs/](docs/)
 - **Runbooks**: [docs/runbooks/](docs/runbooks/)
 - **Issues**: GitHub Issues
-- **Security**: security@energy-platform.local
+- **Security**: contact@johann-lebel.fr
 
 ## 🙏 Acknowledgments
 
